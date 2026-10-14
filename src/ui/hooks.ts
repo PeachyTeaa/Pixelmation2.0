@@ -3,12 +3,17 @@ import { useEditorStore } from '~/state/store';
 import { readProjectFile } from '~/services/files';
 import { rememberTarget } from '~/services/fileTarget';
 import { toast, toastError } from '~/services/toast';
+import type { Tool } from '~/state/types';
 
 /** Не перехватываем горячие клавиши, пока пользователь печатает. */
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
   return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
+}
+
+function isAltCode(code: string): boolean {
+  return code === 'AltLeft' || code === 'AltRight';
 }
 
 export interface HotkeyHandlers {
@@ -22,10 +27,22 @@ export interface HotkeyHandlers {
  *
  * A / ← и D / → — слайды по кругу, Ctrl+Z и Ctrl+Shift+Z — история,
  * Ctrl+S — сохранение поверх файла, Ctrl+Shift+S — сохранение как копии,
- * E — прозрачный цвет, G — заливка, F — перемещение.
+ * E — прозрачный цвет, G — заливка, F — перемещение,
+ * зажатый Alt — пипетка, пока клавишу не отпустят.
  */
 export function useHotkeys({ onSave, onSaveAs, onToggleHelp }: HotkeyHandlers): void {
   useEffect(() => {
+    // Инструмент, который был до зажатого Alt; null — Alt не держат.
+    let toolBeforeAlt: Tool | null = null;
+
+    const releaseAlt = () => {
+      if (toolBeforeAlt === null) return;
+      const state = useEditorStore.getState();
+      // Если за время удержания выбрали другой инструмент — оставляем его.
+      if (state.tool === 'picker') state.setTool(toolBeforeAlt);
+      toolBeforeAlt = null;
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTyping(event.target)) return;
       const state = useEditorStore.getState();
@@ -34,6 +51,17 @@ export function useHotkeys({ onSave, onSaveAs, onToggleHelp }: HotkeyHandlers): 
       // Ориентируемся на физическую клавишу, а не на букву: иначе на русской
       // раскладке Ctrl+S приходит как «ы», и ни один бинд не срабатывает.
       const code = event.code;
+
+      // Зажатый Alt — временная пипетка. Ctrl+Alt — это AltGr, его не трогаем.
+      if (isAltCode(code)) {
+        if (event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        if (toolBeforeAlt === null && state.tool !== 'picker') {
+          toolBeforeAlt = state.tool;
+          state.setTool('picker');
+        }
+        return;
+      }
 
       if (event.ctrlKey || event.metaKey) {
         switch (code) {
@@ -121,8 +149,23 @@ export function useHotkeys({ onSave, onSaveAs, onToggleHelp }: HotkeyHandlers): 
       }
     };
 
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!isAltCode(event.code)) return;
+      // Иначе браузер на Windows уводит фокус в своё меню.
+      if (toolBeforeAlt !== null) event.preventDefault();
+      releaseAlt();
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    // Alt+Tab: keyup до нас не дойдёт, поэтому возвращаем инструмент при потере фокуса.
+    window.addEventListener('blur', releaseAlt);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseAlt);
+      releaseAlt();
+    };
   }, [onSave, onSaveAs, onToggleHelp]);
 }
 
