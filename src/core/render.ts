@@ -62,3 +62,14 @@ export function renderSlide(animation: Animation, index: number, options: Render
 export function renderAnimation(animation: Animation, options: RenderOptions = {}): RgbaImage[] {
   return animation.slides.map((slide) => renderCells(resolveSlide(slide, animation.texture), options));
 }
+
+/**
+ * Границы клеток на экране в физических пикселях: `count + 1` целых чисел.
+ * При дробном масштабе экрана (125%, 150%) края клеток иначе падают между
+ * пикселями, сглаживаются и между соседними клетками проступает «сетка».
+ */
+export function cellEdges(count: number, cellSize: number, scale: number): number[] {
+  const edges: number[] = [];
+  for (let i = 0; i <= count; i++) edges.push(Math.round(i * cellSize * scale));
+  return edges;
+}

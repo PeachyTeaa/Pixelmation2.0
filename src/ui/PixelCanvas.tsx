@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { gridSize, type Cell, type Point, type TextureCells } from '~/core';
+import { cellEdges, gridSize, type Cell, type Point, type TextureCells } from '~/core';
 import styles from './PixelCanvas.module.css';
 
 /** Кнопка мыши, приведённая к смыслу редактора. */
@@ -83,17 +83,24 @@ export function PixelCanvas({
     const canvas = canvasRef.current;
     if (!canvas || cols === 0 || rows === 0) return;
     const dpr = window.devicePixelRatio || 1;
-    const width = cols * cellSize;
-    const height = rows * cellSize;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    // Рисуем прямо в физических пикселях, края клеток — по целым границам:
+    // иначе при дробном масштабе экрана между клетками проступают швы.
+    const xs = cellEdges(cols, cellSize, dpr);
+    const ys = cellEdges(rows, cellSize, dpr);
+    const width = xs[cols];
+    const height = ys[rows];
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = `${width / dpr}px`;
+    canvas.style.height = `${height / dpr}px`;
 
     const context = canvas.getContext('2d');
     if (!context) return;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, width, height);
+
+    const fillCell = (x: number, y: number) =>
+      context.fillRect(xs[x], ys[y], xs[x + 1] - xs[x], ys[y + 1] - ys[y]);
 
     // Подложка: либо выбранный цвет, либо ничего — прозрачные клетки показывают фон страницы.
     if (background) {
@@ -106,7 +113,7 @@ export function PixelCanvas({
         const cell = cells[y][x];
         if (!cell) continue;
         context.fillStyle = cell;
-        context.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+        fillCell(x, y);
       }
     }
 
@@ -115,24 +122,20 @@ export function PixelCanvas({
       context.globalAlpha = previewColor ? 0.75 : 1;
       for (const point of preview) {
         if (point.x < 0 || point.y < 0 || point.x >= cols || point.y >= rows) continue;
-        context.fillRect(point.x * cellSize, point.y * cellSize, cellSize, cellSize);
+        fillCell(point.x, point.y);
       }
       context.globalAlpha = 1;
     }
 
     if (showGrid && cellSize >= 5) {
-      context.strokeStyle = isLightTheme() ? LIGHT_GRID : DARK_GRID;
-      context.lineWidth = 1;
+      // Линия в один физический пиксель по левому/верхнему краю клетки.
+      context.fillStyle = isLightTheme() ? LIGHT_GRID : DARK_GRID;
+      const line = Math.max(1, Math.round(dpr));
+      // Один путь: на пересечениях линии не накладываются и не темнеют.
       context.beginPath();
-      for (let x = 1; x < cols; x++) {
-        context.moveTo(x * cellSize + 0.5, 0);
-        context.lineTo(x * cellSize + 0.5, height);
-      }
-      for (let y = 1; y < rows; y++) {
-        context.moveTo(0, y * cellSize + 0.5);
-        context.lineTo(width, y * cellSize + 0.5);
-      }
-      context.stroke();
+      for (let x = 1; x < cols; x++) context.rect(xs[x], 0, line, height);
+      for (let y = 1; y < rows; y++) context.rect(0, ys[y], width, line);
+      context.fill();
     }
   }, [cells, cols, rows, cellSize, showGrid, background, preview, previewColor]);
 
